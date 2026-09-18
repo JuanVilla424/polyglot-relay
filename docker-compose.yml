@@ -53,9 +53,11 @@ services:
       - NLLB_URL=http://nllb:8000
     # The dashboard's web server -- the first inbound port this stack has
     # ever needed. Put a reverse proxy (Cloudflare/nginx) in front of this in
-    # production; nothing here terminates TLS on its own.
+    # production; nothing here terminates TLS on its own. The host side is
+    # deliberately off the common 8080 (another service on this host already
+    # listens there); the container side stays at DASHBOARD_PORT's default.
     ports:
-      - "8080:8080"
+      - "8790:8080"
     healthcheck:
       test: ["CMD-SHELL", "find /tmp/healthy -mmin -1 | grep -q ."]
       interval: 15s
