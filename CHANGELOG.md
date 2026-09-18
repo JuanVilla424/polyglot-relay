@@ -1,3 +1,11 @@
+## [1.0.15] - 2026-09-18
+
+### Features
+
+- **core**: add realm buff daily reminders (`patch candidate`)
+- **core**: add honeypot channel gate with automatic quarantine
+- **core**: add quarantine role gate across message and reaction handling
+
 ## [1.0.14] - 2026-08-25
 
 ### Features
