@@ -14,11 +14,16 @@ from app.modules.events import commands, handlers, logic, scheduler, storage, vi
 def _use_tmp_store(tmp_path, monkeypatch):
     monkeypatch.setattr(core_storage, "DATA_DIR", tmp_path)
     monkeypatch.setattr(core_storage, "ENABLED_MODULES_PATH", tmp_path / "enabled_modules.json")
+    monkeypatch.setattr(core_storage, "GUILD_LOG_CHANNEL_PATH", tmp_path / "guild_log_channel.json")
+    monkeypatch.setattr(
+        core_storage, "ANNOUNCEMENTS_CHANNEL_PATH", tmp_path / "announcements_channel.json"
+    )
     monkeypatch.setattr(storage, "EVENTS_PATH", tmp_path / "events.json")
     monkeypatch.setattr(
         storage, "GAME_EVENT_ANNOUNCEMENTS_PATH", tmp_path / "game_event_announcements.json"
     )
     monkeypatch.setattr(storage, "CANCELLED_EVENTS_PATH", tmp_path / "cancelled_events.json")
+    monkeypatch.setattr(storage, "REALM_BUFF_PATH", tmp_path / "realm_buff.json")
 
 
 def _make_event(guild_id=1, channel_id=10, timestamp=9_999_999_999, **overrides):
@@ -427,12 +432,12 @@ def test_cancel_event_and_notify_announces_without_pinging_everyone(tmp_path, mo
     storage.save_event(42, _make_event(title="Rally"))
     sent_texts = []
 
-    async def _capture(_client, text):
+    async def _capture(_client, _guild_id, text):
         sent_texts.append(text)
         return MagicMock()
 
     monkeypatch.setattr(logic, "send_to_announcements_channel", _capture)
-    monkeypatch.setattr(logic, "report_to_log_channel", AsyncMock())
+    monkeypatch.setattr(logic, "report_to_guild_log", AsyncMock())
     message = MagicMock()
     message.id = 42
     message.reply = AsyncMock()
@@ -449,7 +454,7 @@ def test_cancel_event_and_notify_records_the_cancellation_for_reschedule_matchin
     _use_tmp_store(tmp_path, monkeypatch)
     storage.save_event(42, _make_event(guild_id=7, title="Rally"))
     monkeypatch.setattr(logic, "send_to_announcements_channel", AsyncMock())
-    monkeypatch.setattr(logic, "report_to_log_channel", AsyncMock())
+    monkeypatch.setattr(logic, "report_to_guild_log", AsyncMock())
     message = MagicMock()
     message.id = 42
     message.reply = AsyncMock()
@@ -463,25 +468,26 @@ def test_cancel_event_and_notify_records_the_cancellation_for_reschedule_matchin
 # --- logic.send_to_announcements_channel ----------------------------------------------
 
 
-def test_send_to_announcements_channel_noop_when_unconfigured(monkeypatch):
-    """No ANNOUNCEMENTS_CHANNEL_ID set -> the client is never touched, returns None."""
-    monkeypatch.setattr(logic, "ANNOUNCEMENTS_CHANNEL_ID", None)
+def test_send_to_announcements_channel_noop_when_unconfigured(tmp_path, monkeypatch):
+    """No announcements channel saved for this guild -> the client is never touched, returns None."""
+    _use_tmp_store(tmp_path, monkeypatch)
     client = MagicMock(get_channel=MagicMock(side_effect=AssertionError("should not run")))
 
-    result = asyncio.run(logic.send_to_announcements_channel(client, "hello"))
+    result = asyncio.run(logic.send_to_announcements_channel(client, 1, "hello"))
 
     assert result is None
 
 
-def test_send_to_announcements_channel_sends_to_the_configured_channel(monkeypatch):
+def test_send_to_announcements_channel_sends_to_the_configured_channel(tmp_path, monkeypatch):
     """A configured channel gets the exact text sent, with allowed_mentions for @everyone."""
-    monkeypatch.setattr(logic, "ANNOUNCEMENTS_CHANNEL_ID", 999)
+    _use_tmp_store(tmp_path, monkeypatch)
+    core_storage.set_announcements_channel(1, 999)
     channel = MagicMock(spec=discord.TextChannel)
     sent_message = MagicMock()
     channel.send = AsyncMock(return_value=sent_message)
     client = MagicMock(get_channel=MagicMock(return_value=channel))
 
-    result = asyncio.run(logic.send_to_announcements_channel(client, "@everyone hi"))
+    result = asyncio.run(logic.send_to_announcements_channel(client, 1, "@everyone hi"))
 
     assert result is sent_message
     channel.send.assert_awaited_once()
@@ -489,15 +495,16 @@ def test_send_to_announcements_channel_sends_to_the_configured_channel(monkeypat
     assert channel.send.call_args.kwargs["allowed_mentions"].everyone is True
 
 
-def test_send_to_announcements_channel_swallows_send_failures(monkeypatch):
+def test_send_to_announcements_channel_swallows_send_failures(tmp_path, monkeypatch):
     """A permission error posting never propagates to the caller, returns None."""
-    monkeypatch.setattr(logic, "ANNOUNCEMENTS_CHANNEL_ID", 999)
+    _use_tmp_store(tmp_path, monkeypatch)
+    core_storage.set_announcements_channel(1, 999)
     channel = MagicMock(spec=discord.TextChannel)
     response = MagicMock(status=403, reason="Forbidden")
     channel.send = AsyncMock(side_effect=discord.Forbidden(response, "missing permissions"))
     client = MagicMock(get_channel=MagicMock(return_value=channel))
 
-    result = asyncio.run(logic.send_to_announcements_channel(client, "hi"))  # must not raise
+    result = asyncio.run(logic.send_to_announcements_channel(client, 1, "hi"))  # must not raise
 
     assert result is None
 
@@ -674,7 +681,7 @@ def _make_createvent_interaction():
 def _capture_announcements(monkeypatch):
     sent_texts = []
 
-    async def _capture(_client, text):
+    async def _capture(_client, _guild_id, text):
         sent_texts.append(text)
         return MagicMock()
 
@@ -686,7 +693,7 @@ def test_createvent_announces_the_schedule_to_the_announcements_channel(tmp_path
     """Creating an event posts an informational line in announcements -- no @everyone,
     with a jump link straight to the RSVP embed."""
     _use_tmp_store(tmp_path, monkeypatch)
-    monkeypatch.setattr(commands, "ANNOUNCEMENTS_CHANNEL_ID", 999)
+    core_storage.set_announcements_channel(1, 999)
     sent_texts = _capture_announcements(monkeypatch)
     interaction = _make_createvent_interaction()
 
@@ -707,7 +714,7 @@ def test_createvent_announces_a_reschedule_when_the_same_title_was_just_cancelle
     """Cancel + re-create with the same title reads as a reschedule, not a new event,
     and the cancellation record is consumed by the match."""
     _use_tmp_store(tmp_path, monkeypatch)
-    monkeypatch.setattr(commands, "ANNOUNCEMENTS_CHANNEL_ID", 999)
+    core_storage.set_announcements_channel(1, 999)
     sent_texts = _capture_announcements(monkeypatch)
     now = int(discord.utils.utcnow().timestamp())
     storage.record_cancellation(1, "Rally Point", now, logic.RESCHEDULE_WINDOW_SECONDS)
@@ -728,7 +735,7 @@ def test_createvent_announces_a_reschedule_when_the_same_title_was_just_cancelle
 def test_createvent_skips_the_announcement_inside_the_announcements_channel(tmp_path, monkeypatch):
     """An event created in the announcements channel itself isn't announced twice."""
     _use_tmp_store(tmp_path, monkeypatch)
-    monkeypatch.setattr(commands, "ANNOUNCEMENTS_CHANNEL_ID", 10)
+    core_storage.set_announcements_channel(1, 10)
     sent_texts = _capture_announcements(monkeypatch)
     interaction = _make_createvent_interaction()
 
@@ -745,7 +752,7 @@ def test_createvent_skips_the_announcement_inside_the_announcements_channel(tmp_
 def test_announceevent_rejects_outside_a_server(tmp_path, monkeypatch):
     """The guild-only guard mirrors createvent's -- no DM usage."""
     _use_tmp_store(tmp_path, monkeypatch)
-    monkeypatch.setattr(commands, "ANNOUNCEMENTS_CHANNEL_ID", 999)
+    core_storage.set_announcements_channel(1, 999)
     interaction = MagicMock()
     interaction.guild_id = None
     interaction.response.send_message = AsyncMock()
@@ -758,9 +765,9 @@ def test_announceevent_rejects_outside_a_server(tmp_path, monkeypatch):
 
 
 def test_announceevent_rejects_when_announcements_channel_unconfigured(tmp_path, monkeypatch):
-    """Without ANNOUNCEMENTS_CHANNEL_ID set, this command has nothing to do -- say so clearly."""
+    """No announcements channel saved for this guild -- this command has nothing to do,
+    say so clearly."""
     _use_tmp_store(tmp_path, monkeypatch)
-    monkeypatch.setattr(commands, "ANNOUNCEMENTS_CHANNEL_ID", None)
     interaction = MagicMock()
     interaction.guild_id = 1
     interaction.response.send_message = AsyncMock()
@@ -770,13 +777,13 @@ def test_announceevent_rejects_when_announcements_channel_unconfigured(tmp_path,
     )
 
     interaction.response.send_message.assert_awaited_once()
-    assert "ANNOUNCEMENTS_CHANNEL_ID" in interaction.response.send_message.call_args.args[0]
+    assert "announcements channel" in interaction.response.send_message.call_args.args[0]
 
 
 def test_announceevent_rejects_an_invalid_date(tmp_path, monkeypatch):
     """A bad date is reported back to the admin instead of posting a broken announcement."""
     _use_tmp_store(tmp_path, monkeypatch)
-    monkeypatch.setattr(commands, "ANNOUNCEMENTS_CHANNEL_ID", 999)
+    core_storage.set_announcements_channel(1, 999)
     interaction = MagicMock()
     interaction.guild_id = 1
     interaction.response.send_message = AsyncMock()
@@ -791,10 +798,9 @@ def test_announceevent_rejects_an_invalid_date(tmp_path, monkeypatch):
 def test_announceevent_posts_to_the_announcements_channel_and_saves(tmp_path, monkeypatch):
     """The full happy path: posted with @everyone, native event created, tracked in storage."""
     _use_tmp_store(tmp_path, monkeypatch)
-    monkeypatch.setattr(commands, "ANNOUNCEMENTS_CHANNEL_ID", 999)
-    # send_to_announcements_channel reads logic's own global -- patch it too, or the
-    # test silently depends on the developer's real .env (green locally, red in CI).
-    monkeypatch.setattr(logic, "ANNOUNCEMENTS_CHANNEL_ID", 999)
+    # One storage call covers both commands.py and logic.py now -- they read
+    # the same per-guild setting, unlike the old two separate .env globals.
+    core_storage.set_announcements_channel(1, 999)
     channel = MagicMock(spec=discord.TextChannel)
     sent_message = MagicMock()
     sent_message.id = 777
@@ -892,7 +898,7 @@ def test_cancel_event_and_notify_reports_to_the_configured_log_channel(tmp_path,
     """
     _use_tmp_store(tmp_path, monkeypatch)
     storage.save_event(42, _make_event(title="Rally"))
-    monkeypatch.setattr(logic, "report_to_log_channel", AsyncMock())
+    monkeypatch.setattr(logic, "report_to_guild_log", AsyncMock())
     message = MagicMock()
     message.id = 42
     message.reply = AsyncMock()
@@ -900,24 +906,27 @@ def test_cancel_event_and_notify_reports_to_the_configured_log_channel(tmp_path,
 
     asyncio.run(logic.cancel_event_and_notify(client, message, actor_id=555))
 
-    logic.report_to_log_channel.assert_awaited_once()
-    sent_text = logic.report_to_log_channel.call_args.args[1]
+    logic.report_to_guild_log.assert_awaited_once()
+    sent_text = logic.report_to_guild_log.call_args.args[2]
     assert "555" in sent_text
     assert "Rally" in sent_text
 
 
-def test_announce_cancellation_noop_when_unconfigured(monkeypatch):
-    """No ANNOUNCEMENTS_CHANNEL_ID set -> the client is never touched."""
-    monkeypatch.setattr(logic, "ANNOUNCEMENTS_CHANNEL_ID", None)
+def test_announce_cancellation_noop_when_unconfigured(tmp_path, monkeypatch):
+    """No announcements channel saved for this guild -> the client is never touched."""
+    _use_tmp_store(tmp_path, monkeypatch)
     client = MagicMock(get_channel=MagicMock(side_effect=AssertionError("should not run")))
 
     asyncio.run(logic._announce_cancellation(client, _make_event(title="Rally")))
 
 
-def test_announce_cancellation_posts_to_the_configured_channel_without_everyone(monkeypatch):
+def test_announce_cancellation_posts_to_the_configured_channel_without_everyone(
+    tmp_path, monkeypatch
+):
     """A configured channel gets an informational notice naming the cancelled event --
     no @everyone: a cancellation isn't urgent enough to interrupt everyone."""
-    monkeypatch.setattr(logic, "ANNOUNCEMENTS_CHANNEL_ID", 999)
+    _use_tmp_store(tmp_path, monkeypatch)
+    core_storage.set_announcements_channel(1, 999)
     channel = MagicMock(spec=discord.TextChannel)
     channel.send = AsyncMock()
     client = MagicMock(get_channel=MagicMock(return_value=channel))
@@ -930,9 +939,10 @@ def test_announce_cancellation_posts_to_the_configured_channel_without_everyone(
     assert "Rally" in sent_text
 
 
-def test_announce_cancellation_swallows_send_failures(monkeypatch):
+def test_announce_cancellation_swallows_send_failures(tmp_path, monkeypatch):
     """A permission error posting the announcement never propagates to the caller."""
-    monkeypatch.setattr(logic, "ANNOUNCEMENTS_CHANNEL_ID", 999)
+    _use_tmp_store(tmp_path, monkeypatch)
+    core_storage.set_announcements_channel(1, 999)
     channel = MagicMock(spec=discord.TextChannel)
     response = MagicMock(status=403, reason="Forbidden")
     channel.send = AsyncMock(side_effect=discord.Forbidden(response, "missing permissions"))
@@ -1232,3 +1242,282 @@ def test_process_announcement_reminder_does_not_repeat_once_already_reminded(tmp
     asyncio.run(scheduler._process_announcement_reminder(MagicMock(), 42, announcement, now=1000))
 
     send_mock.assert_not_awaited()
+
+
+# --- realm buff: storage / logic / scheduler ------------------------------------------
+
+
+def _make_realm_buff(**overrides):
+    config = {
+        "channel_id": 10,
+        "time_utc": "16:00",
+        "ping_role_ids": [100, 200, 300],
+        "anchors": [{"date": "2026-09-17", "buff": "build", "reason": None}],
+        "reminded_dates": [],
+    }
+    config.update(overrides)
+    return config
+
+
+def _make_guild_with_roles(role_members: dict, role_names: dict | None = None):
+    """A guild whose get_role knows only the given roles, each with the given member ids."""
+    roles = {}
+    for role_id, member_ids in role_members.items():
+        role = MagicMock()
+        role.id = role_id
+        role.name = (role_names or {}).get(role_id, f"role-{role_id}")
+        role.members = []
+        for member_id in member_ids:
+            member = MagicMock()
+            member.id = member_id
+            role.members.append(member)
+        roles[role_id] = role
+    guild = MagicMock()
+    guild.id = 1
+    guild.get_role = roles.get
+    return guild
+
+
+def _slot(day: dt.date, time_utc: str = "16:00") -> int:
+    return logic.realm_buff_slot(day, time_utc)
+
+
+def test_save_and_get_realm_buff_round_trips(tmp_path, monkeypatch):
+    """A saved realm buff setup reads back exactly as stored, scoped to its guild."""
+    _use_tmp_store(tmp_path, monkeypatch)
+    storage.save_realm_buff(1, _make_realm_buff(channel_id=77))
+
+    assert storage.get_realm_buff(1)["channel_id"] == 77
+    assert storage.get_realm_buff(2) is None
+    assert list(storage.all_realm_buffs()) == ["1"]
+
+
+def test_realm_buff_slot_is_that_days_utc_time():
+    """The slot is the configured HH:MM of that calendar day, in UTC."""
+    expected = int(dt.datetime(2026, 9, 18, 16, 0, tzinfo=dt.timezone.utc).timestamp())
+    assert logic.realm_buff_slot(dt.date(2026, 9, 18), "16:00") == expected
+
+
+def test_realm_buff_for_date_steps_through_the_cycle_from_the_anchor():
+    """One step per day in cycle order, wrapping around after train."""
+    anchors = _make_realm_buff()["anchors"]
+    buffs = [logic.realm_buff_for_date(anchors, dt.date(2026, 9, day)) for day in range(17, 22)]
+    assert buffs == ["build", "train", "research", "gather", "build"]
+
+
+def test_realm_buff_for_date_before_the_first_anchor_counts_backwards():
+    """Days before the anchor still land on the right buff (the cycle is periodic)."""
+    anchors = _make_realm_buff()["anchors"]
+    assert logic.realm_buff_for_date(anchors, dt.date(2026, 9, 16)) == "gather"
+    assert logic.realm_buff_for_date(anchors, dt.date(2026, 9, 15)) == "research"
+    assert logic.realm_buff_for_date(anchors, dt.date(2026, 9, 13)) == "build"
+
+
+def test_realm_buff_for_date_sync_becomes_the_new_anchor():
+    """A sync changes only its own day and the cycle continues from THAT buff;
+    the days between the baseline and the sync are untouched."""
+    anchors = [
+        {"date": "2026-09-17", "buff": "build", "reason": None},
+        {"date": "2026-09-20", "buff": "build", "reason": "Strongest Lord Day 4"},
+    ]
+    buffs = [logic.realm_buff_for_date(anchors, dt.date(2026, 9, day)) for day in range(18, 23)]
+    assert buffs == ["train", "research", "build", "train", "research"]
+
+
+def test_realm_buff_sync_for_date_ignores_the_baseline_anchor():
+    """Only anchors after the earliest one count as syncs, and only on their own day."""
+    anchors = [
+        {"date": "2026-09-20", "buff": "build", "reason": "Strongest Lord Day 4"},
+        {"date": "2026-09-17", "buff": "build", "reason": None},
+    ]
+    assert logic.realm_buff_sync_for_date(anchors, dt.date(2026, 9, 17)) is None
+    assert (
+        logic.realm_buff_sync_for_date(anchors, dt.date(2026, 9, 20))["reason"]
+        == "Strongest Lord Day 4"
+    )
+    assert logic.realm_buff_sync_for_date(anchors, dt.date(2026, 9, 21)) is None
+
+
+def test_build_realm_buff_reminder_text_mentions_every_title_holder():
+    """Today's buff, each title role's name with its holders mentioned, and tomorrow's buff."""
+    guild = _make_guild_with_roles(
+        {100: [11], 200: [22], 300: [33]},
+        {100: "⚜️ King", 200: "📜 Chancellor", 300: "💍 Consort"},
+    )
+    day = dt.date(2026, 9, 18)
+
+    text = logic.build_realm_buff_reminder_text(_make_realm_buff(), guild, day)
+
+    assert f"<t:{_slot(day)}:t>" in text
+    assert "today's buff: **Train ⚔️**" in text
+    assert "⚜️ King <@11> · 📜 Chancellor <@22> · 💍 Consort <@33> — launch it now." in text
+    assert f"Next: **Research 🔬** <t:{_slot(dt.date(2026, 9, 19))}:R>" in text
+    assert "synced" not in text
+
+
+def test_build_realm_buff_reminder_text_skips_roles_with_nobody_in_them():
+    """An empty role and an unknown role id are left out; the rest still get pinged."""
+    guild = _make_guild_with_roles({100: [11], 200: []})
+
+    text = logic.build_realm_buff_reminder_text(_make_realm_buff(), guild, dt.date(2026, 9, 18))
+
+    assert "role-100 <@11> — launch it now." in text
+    assert "role-200" not in text
+
+
+def test_build_realm_buff_reminder_text_without_any_holder_still_posts():
+    """No resolvable role at all still produces the reminder, just without mentions."""
+    guild = _make_guild_with_roles({})
+
+    text = logic.build_realm_buff_reminder_text(_make_realm_buff(), guild, dt.date(2026, 9, 18))
+
+    assert "Launch it now." in text
+    assert "<@" not in text
+
+
+def test_build_realm_buff_reminder_text_marks_a_synced_day_with_its_reason():
+    """A sync day says so, with the reason when one was recorded."""
+    guild = _make_guild_with_roles({100: [11]})
+    with_reason = _make_realm_buff(
+        anchors=[
+            {"date": "2026-09-17", "buff": "build", "reason": None},
+            {"date": "2026-09-20", "buff": "train", "reason": "Strongest Lord Day 1"},
+        ]
+    )
+    without_reason = _make_realm_buff(
+        anchors=[
+            {"date": "2026-09-17", "buff": "build", "reason": None},
+            {"date": "2026-09-20", "buff": "train", "reason": None},
+        ]
+    )
+
+    text = logic.build_realm_buff_reminder_text(with_reason, guild, dt.date(2026, 9, 20))
+    assert "**Train ⚔️** 🔁 synced — Strongest Lord Day 1" in text
+    assert "Next: **Research 🔬**" in text
+
+    text = logic.build_realm_buff_reminder_text(without_reason, guild, dt.date(2026, 9, 20))
+    assert "**Train ⚔️** 🔁 synced\n" in text
+
+
+def _run_realm_buff_reminder(monkeypatch, config, now, channel):
+    client = MagicMock()
+    client.get_guild = MagicMock(return_value=_make_guild_with_roles({100: [11]}))
+    monkeypatch.setattr(scheduler, "resolve_text_channel", AsyncMock(return_value=channel))
+    asyncio.run(scheduler._process_realm_buff_reminder(client, 1, config, now))
+
+
+def test_process_realm_buff_reminder_sends_at_the_slot_and_marks_the_day(tmp_path, monkeypatch):
+    """At the slot itself the reminder goes out, pinging users only, and the day is recorded."""
+    _use_tmp_store(tmp_path, monkeypatch)
+    config = _make_realm_buff()
+    channel = MagicMock()
+    channel.send = AsyncMock()
+
+    _run_realm_buff_reminder(monkeypatch, config, now=_slot(dt.date(2026, 9, 18)), channel=channel)
+
+    channel.send.assert_awaited_once()
+    assert "**Train ⚔️**" in channel.send.call_args.args[0]
+    assert "<@11>" in channel.send.call_args.args[0]
+    allowed = channel.send.call_args.kwargs["allowed_mentions"]
+    assert allowed.users is True and allowed.roles is False and allowed.everyone is False
+    assert storage.get_realm_buff(1)["reminded_dates"] == ["2026-09-18"]
+
+
+def test_process_realm_buff_reminder_does_not_repeat_the_same_day(tmp_path, monkeypatch):
+    """A later tick inside the grace window doesn't send the same day's reminder again."""
+    _use_tmp_store(tmp_path, monkeypatch)
+    config = _make_realm_buff(reminded_dates=["2026-09-18"])
+    channel = MagicMock()
+    channel.send = AsyncMock()
+
+    _run_realm_buff_reminder(
+        monkeypatch, config, now=_slot(dt.date(2026, 9, 18)) + 60, channel=channel
+    )
+
+    channel.send.assert_not_awaited()
+    assert storage.get_realm_buff(1) is None  # nothing was due, so nothing was written
+
+
+def test_process_realm_buff_reminder_noop_before_the_slot(tmp_path, monkeypatch):
+    """One second before the slot nothing happens."""
+    _use_tmp_store(tmp_path, monkeypatch)
+    channel = MagicMock()
+    channel.send = AsyncMock()
+
+    _run_realm_buff_reminder(
+        monkeypatch, _make_realm_buff(), now=_slot(dt.date(2026, 9, 18)) - 1, channel=channel
+    )
+
+    channel.send.assert_not_awaited()
+    assert storage.get_realm_buff(1) is None
+
+
+def test_process_realm_buff_reminder_skips_a_slot_missed_by_more_than_the_grace(
+    tmp_path, monkeypatch
+):
+    """The bot was down through the slot and the grace window: no late reminder."""
+    _use_tmp_store(tmp_path, monkeypatch)
+    channel = MagicMock()
+    channel.send = AsyncMock()
+
+    _run_realm_buff_reminder(
+        monkeypatch,
+        _make_realm_buff(),
+        now=_slot(dt.date(2026, 9, 18)) + logic.REALM_BUFF_GRACE_SECONDS,
+        channel=channel,
+    )
+
+    channel.send.assert_not_awaited()
+
+
+def test_process_realm_buff_reminder_marks_the_day_even_if_the_channel_is_unavailable(
+    tmp_path, monkeypatch
+):
+    """An unresolvable channel records the day anyway instead of retrying every minute."""
+    _use_tmp_store(tmp_path, monkeypatch)
+
+    _run_realm_buff_reminder(
+        monkeypatch, _make_realm_buff(), now=_slot(dt.date(2026, 9, 18)), channel=None
+    )
+
+    assert storage.get_realm_buff(1)["reminded_dates"] == ["2026-09-18"]
+
+
+def test_process_realm_buff_reminder_prunes_old_reminded_dates(tmp_path, monkeypatch):
+    """Recording today drops dates older than the kept window, keeps recent ones."""
+    _use_tmp_store(tmp_path, monkeypatch)
+    config = _make_realm_buff(reminded_dates=["2026-09-01", "2026-09-16"])
+    channel = MagicMock()
+    channel.send = AsyncMock()
+
+    _run_realm_buff_reminder(monkeypatch, config, now=_slot(dt.date(2026, 9, 18)), channel=channel)
+
+    assert storage.get_realm_buff(1)["reminded_dates"] == ["2026-09-16", "2026-09-18"]
+
+
+def test_process_realm_buff_reminder_catches_yesterdays_slot_across_midnight(tmp_path, monkeypatch):
+    """A slot late in the UTC day, checked just after midnight, still posts for that day."""
+    _use_tmp_store(tmp_path, monkeypatch)
+    config = _make_realm_buff(time_utc="23:30")
+    channel = MagicMock()
+    channel.send = AsyncMock()
+
+    _run_realm_buff_reminder(
+        monkeypatch, config, now=_slot(dt.date(2026, 9, 18), "23:30") + 20 * 60, channel=channel
+    )
+
+    channel.send.assert_awaited_once()
+    assert storage.get_realm_buff(1)["reminded_dates"] == ["2026-09-18"]
+
+
+def test_reminder_loop_processes_every_stored_realm_buff(tmp_path, monkeypatch):
+    """The minute loop hands each guild's realm buff setup to the reminder processor."""
+    _use_tmp_store(tmp_path, monkeypatch)
+    storage.save_realm_buff(1, _make_realm_buff())
+    storage.save_realm_buff(2, _make_realm_buff(channel_id=20))
+    processor = AsyncMock()
+    monkeypatch.setattr(scheduler, "_process_realm_buff_reminder", processor)
+
+    asyncio.run(scheduler.reminder_loop.coro(MagicMock()))
+
+    assert sorted(call.args[1] for call in processor.await_args_list) == [1, 2]

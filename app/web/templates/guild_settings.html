@@ -1,0 +1,249 @@
+{% extends "base.html" %}
+{% block title %}{{ guild.name }} — polyglot-relay{% endblock %}
+{% block content %}
+<a class="back-link" href="/guilds">&larr; My servers</a>
+<h1>{{ guild.name }}</h1>
+
+<section class="card">
+  <h2>Modules</h2>
+  <div class="channel-strip">
+    {% for module in modules %}
+      <form class="strip-row" method="post" action="/guilds/{{ guild.id }}/modules/{{ module.name }}">
+        <input type="hidden" name="enabled" value="{{ 'false' if module.enabled else 'true' }}" />
+        <label class="signal-toggle">
+          <input type="checkbox" onchange="this.form.submit()" {% if module.enabled %}checked{% endif %} />
+          <span class="signal-dot"></span>
+        </label>
+        <div class="strip-text">
+          <span class="strip-name">{{ module.name | capitalize }}</span>
+          <span class="strip-desc">{{ module.description }}</span>
+        </div>
+      </form>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="card">
+  <h2>Translation</h2>
+
+  <div class="field-row">
+    <form method="post" action="/guilds/{{ guild.id }}/translation/server-language">
+      <label>Server fallback language</label>
+      <select name="language_code" onchange="this.form.submit()">
+        <option value="" {% if not server_language %}selected{% endif %}>(built-in default)</option>
+        {% for code, name in languages %}
+          <option value="{{ code }}" {% if server_language == code %}selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+    </form>
+
+    <form method="post" action="/guilds/{{ guild.id }}/translation/delivery-mode">
+      <label>Delivery mode</label>
+      <select name="mode" onchange="this.form.submit()">
+        {% for mode, label in [("reactions", "Flag reactions (default)"), ("reply", "Reply in channel"), ("thread", "Thread"), ("dm", "Private DM")] %}
+          <option value="{{ mode }}" {% if delivery_mode == mode %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </form>
+  </div>
+
+  <h3>Language by role</h3>
+  <!-- Empty on purpose: its fields live inside the table's own cells below,
+       tied to it via form="add-role-lang" -- a <form> can't validly wrap
+       <td> siblings across a <tr>, this is the standard workaround. -->
+  <form id="add-role-lang" method="post" action="/guilds/{{ guild.id }}/translation/role-language"></form>
+  <table class="settings-table">
+    <thead><tr><th>Role</th><th>Language</th><th></th></tr></thead>
+    <tbody>
+      {% for row in role_rows %}
+      <tr>
+        <td>{{ row.role.name }}</td>
+        <td>{{ row.language_name }}</td>
+        <td>
+          <form method="post" action="/guilds/{{ guild.id }}/translation/role-language">
+            <input type="hidden" name="role_id" value="{{ row.role.id }}" />
+            <input type="hidden" name="language_code" value="" />
+            <button class="btn btn-ghost btn-small" type="submit">Clear</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+      <tr>
+        <td>
+          <select name="role_id" form="add-role-lang">
+            {% for role in roles %}<option value="{{ role.id }}">{{ role.name }}</option>{% endfor %}
+          </select>
+        </td>
+        <td>
+          <select name="language_code" form="add-role-lang">
+            {% for code, name in languages %}<option value="{{ code }}">{{ name }}</option>{% endfor %}
+          </select>
+        </td>
+        <td><button class="btn btn-primary btn-small" type="submit" form="add-role-lang">Set</button></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>Channels excluded from translation</h3>
+  <div class="channel-list">
+    {% for channel in text_channels %}
+      <form class="channel-toggle" method="post" action="/guilds/{{ guild.id }}/translation/channel-exclusion">
+        <input type="hidden" name="channel_id" value="{{ channel.id }}" />
+        <input type="hidden" name="excluded" value="{{ 'false' if channel.id in excluded_ids else 'true' }}" />
+        <label class="signal-toggle signal-toggle-small">
+          <input type="checkbox" onchange="this.form.submit()" {% if channel.id in excluded_ids %}checked{% endif %} />
+          <span class="signal-dot"></span>
+        </label>
+        <span>#{{ channel.name }}</span>
+      </form>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="card">
+  <h2>Logging</h2>
+  <p class="hint">Where this server's admin actions (module toggles, verification approvals, polls, and this dashboard's own changes) get posted. Separate from the bot owner's deploy-notice channel.</p>
+  <form method="post" action="/guilds/{{ guild.id }}/logging">
+    <select name="channel_id" onchange="this.form.submit()">
+      <option value="" {% if not log_channel_id %}selected{% endif %} disabled>Not configured</option>
+      {% for channel in text_channels %}
+        <option value="{{ channel.id }}" {% if log_channel_id == channel.id %}selected{% endif %}>#{{ channel.name }}</option>
+      {% endfor %}
+    </select>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Announcements</h2>
+  <p class="hint">Where <code>/announceevent</code> posts, and where an event's cancellation/reschedule note goes.</p>
+  <form method="post" action="/guilds/{{ guild.id }}/announcements">
+    <select name="channel_id" onchange="this.form.submit()">
+      <option value="" {% if not announcements_channel_id %}selected{% endif %} disabled>Not configured</option>
+      {% for channel in text_channels %}
+        <option value="{{ channel.id }}" {% if announcements_channel_id == channel.id %}selected{% endif %}>#{{ channel.name }}</option>
+      {% endfor %}
+    </select>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Verification</h2>
+  <p class="hint">A member posts a photo in the channel below; anyone holding an approver role reacts ✅ to grant the verified + member roles.</p>
+  <form method="post" action="/guilds/{{ guild.id }}/verification">
+    <div class="field-row">
+      <div>
+        <label>Photo channel</label>
+        <select name="channel_id">
+          <option value="">Choose a channel</option>
+          {% for channel in text_channels %}
+            <option value="{{ channel.id }}" {% if verification.channel_id == channel.id %}selected{% endif %}>#{{ channel.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label>Verified role</label>
+        <select name="verified_role_id">
+          <option value="">Choose a role</option>
+          {% for role in roles %}
+            <option value="{{ role.id }}" {% if verification.verified_role_id == role.id %}selected{% endif %}>{{ role.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label>Member role</label>
+        <select name="member_role_id">
+          <option value="">Choose a role</option>
+          {% for role in roles %}
+            <option value="{{ role.id }}" {% if verification.member_role_id == role.id %}selected{% endif %}>{{ role.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label>Guest role (optional, removed on verify)</label>
+        <select name="guest_role_id">
+          <option value="" {% if not verification.guest_role_id %}selected{% endif %}>(none)</option>
+          {% for role in roles %}
+            <option value="{{ role.id }}" {% if verification.guest_role_id == role.id %}selected{% endif %}>{{ role.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label>Approver roles (who can react ✅)</label>
+        <select name="approver_role_ids" multiple size="4">
+          {% for role in roles %}
+            <option value="{{ role.id }}" {% if role.id in verification.approver_role_ids %}selected{% endif %}>{{ role.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+    <button class="btn btn-primary btn-small" type="submit">Save verification setup</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Honeypot</h2>
+  <p class="hint">A trap channel open to everyone. Anything posted there deletes the message and quarantines the author (subject role on, verified/member roles off) instead of banning outright.</p>
+  <form method="post" action="/guilds/{{ guild.id }}/honeypot">
+    <div class="field-row">
+      <div>
+        <label>Trap channel</label>
+        <select name="channel_id">
+          <option value="">Choose a channel</option>
+          {% for channel in text_channels %}
+            <option value="{{ channel.id }}" {% if honeypot.channel_id == channel.id %}selected{% endif %}>#{{ channel.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label>Quarantine role (optional)</label>
+        <select name="subject_role_id">
+          <option value="" {% if not honeypot.subject_role_id %}selected{% endif %}>(none)</option>
+          {% for role in roles %}
+            <option value="{{ role.id }}" {% if honeypot.subject_role_id == role.id %}selected{% endif %}>{{ role.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+    <button class="btn btn-primary btn-small" type="submit">Save honeypot setup</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Upcoming events</h2>
+  {% if upcoming_events %}
+    <table class="settings-table">
+      <thead><tr><th>Title</th><th>When</th><th>Going</th></tr></thead>
+      <tbody>
+        {% for event in upcoming_events %}
+        <tr>
+          <td>{{ event.title }}</td>
+          <td>{{ event.when }}</td>
+          <td>{{ event.rsvps.values() | select("equalto", "going") | list | length }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="notice">No upcoming events.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Activity (most inactive first, top {{ activity_rows | length }})</h2>
+  {% if activity_rows %}
+    <table class="settings-table">
+      <thead><tr><th>Member</th><th>Last active</th></tr></thead>
+      <tbody>
+        {% for days, member in activity_rows %}
+        <tr>
+          <td>{{ member.display_name }}</td>
+          <td>{% if days is none %}never recorded{% else %}{{ days }} days ago{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="notice">No activity recorded yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

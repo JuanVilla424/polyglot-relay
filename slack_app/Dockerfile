@@ -18,4 +18,6 @@ RUN useradd --create-home botuser \
 
 USER botuser
 
+EXPOSE 8081
+
 CMD ["python", "-m", "slack_app.main"]

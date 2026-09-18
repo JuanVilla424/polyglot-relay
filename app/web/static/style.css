@@ -1,0 +1,459 @@
+/* polyglot-relay dashboard
+   ------------------------------------------------------------------
+   Intent: this is an ops console for the volunteer running a game
+   alliance's Discord, not a SaaS billing dashboard. They flip a switch
+   between raids and get back to the game -- dense, quiet, technical.
+   Palette pulled from a relay operator's desk at night: graphite chassis,
+   a warm amber "signal" light for anything live/active, cool cyan for
+   "connected" state. Discord's own blurple appears ONLY on the literal
+   Discord OAuth buttons -- that's their brand requirement, not ours.
+   Depth: borders-only (no shadows) -- clean and technical, matches a
+   dense admin tool rather than an approachable consumer product.
+   Fonts: system stack only, no external font request -- this product's
+   whole pitch is "nothing leaves your own infrastructure"; the dashboard
+   shouldn't phone a font CDN either.
+   ------------------------------------------------------------------ */
+
+:root {
+  /* surfaces -- each step barely lighter than the last */
+  --bg: #14161a;
+  --bg-raised: #1a1d22;
+  --bg-raised-2: #20232a;
+  --bg-inset: #0f1114;
+
+  /* borders -- low-opacity white, intensity matches importance */
+  --border-soft: rgba(255, 255, 255, 0.05);
+  --border: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.16);
+
+  /* text hierarchy */
+  --text-primary: #e9eaed;
+  --text-secondary: #a6acb6;
+  --text-tertiary: #767c87;
+  --text-muted: #4d525c;
+
+  /* the product's own accent: a relay/signal light, not Discord blurple */
+  --signal: #f2a93b;
+  --signal-dim: rgba(242, 169, 59, 0.28);
+  --signal-ink: #1a1305;
+
+  /* secondary accent: "connected/live", used sparingly */
+  --live: #3ec9db;
+
+  /* semantic */
+  --success: #6fbf8f;
+  --danger: #e5636a;
+  --danger-dim: rgba(229, 99, 106, 0.16);
+
+  /* Discord's own brand color -- isolated on purpose, used only where
+     Discord's own OAuth branding guidelines expect it */
+  --discord-brand: #5865f2;
+  --discord-brand-hover: #4752c4;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Code", "Consolas", monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+a {
+  color: var(--live);
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+}
+
+h1 {
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  margin: var(--space-6) 0 var(--space-4);
+}
+h2 {
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  margin: 0 0 var(--space-4);
+}
+h3 {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  margin: var(--space-6) 0 var(--space-3);
+}
+
+/* ---- topbar ---- */
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-6);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+.brand {
+  font-weight: 700;
+  font-family: var(--font-mono);
+  color: var(--text-primary);
+  letter-spacing: -0.02em;
+}
+.brand:hover {
+  text-decoration: none;
+  color: var(--signal);
+}
+.relay-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-tertiary);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px 10px;
+}
+.relay-chip[data-state="on"] {
+  color: var(--signal);
+  border-color: var(--signal-dim);
+}
+.relay-chip[data-state="off"] {
+  color: var(--danger);
+  border-color: var(--danger-dim);
+}
+.relay-chip .signal-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.5;
+}
+.relay-chip[data-state="on"] .signal-dot {
+  opacity: 1;
+  box-shadow: 0 0 6px 1px var(--signal);
+}
+.topnav {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+.user {
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+/* ---- layout ---- */
+.page {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 0 var(--space-6) var(--space-8);
+}
+.back-link {
+  display: inline-block;
+  margin-top: var(--space-6);
+  color: var(--text-tertiary);
+  font-size: 13px;
+}
+
+/* ---- hero (index) ---- */
+.hero {
+  padding: var(--space-8) 0;
+}
+.hero h1 {
+  font-size: 28px;
+  max-width: 20ch;
+}
+.lede {
+  color: var(--text-secondary);
+  max-width: 56ch;
+  margin-bottom: var(--space-6);
+}
+.notice {
+  color: var(--text-tertiary);
+  font-size: 13px;
+}
+.hint {
+  color: var(--text-muted);
+  font-size: 12px;
+  margin-top: var(--space-2);
+}
+
+/* ---- buttons ---- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  background: var(--bg-raised);
+  color: var(--text-primary);
+}
+.btn:hover {
+  border-color: var(--border-strong);
+  text-decoration: none;
+}
+.btn-primary {
+  background: var(--discord-brand);
+  border-color: var(--discord-brand);
+  color: #fff;
+}
+.btn-primary:hover {
+  background: var(--discord-brand-hover);
+  border-color: var(--discord-brand-hover);
+}
+.btn-secondary {
+  background: transparent;
+  border-color: var(--signal-dim);
+  color: var(--signal);
+}
+.btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-tertiary);
+}
+.btn-ghost:hover {
+  color: var(--text-primary);
+  border-color: var(--border);
+}
+.btn-small {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+/* ---- cards ---- */
+.card {
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-6);
+  margin-bottom: var(--space-4);
+}
+
+/* ---- module / channel strip: mixing-board channel rows, not a card grid ---- */
+.channel-strip {
+  display: flex;
+  flex-direction: column;
+}
+.strip-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border-soft);
+}
+.strip-row:last-child {
+  border-bottom: none;
+}
+.strip-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.strip-name {
+  font-weight: 600;
+  font-size: 13px;
+}
+.strip-desc {
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+/* ---- signal-dot toggle: the product's own visual language for on/off,
+   not a generic iOS pill switch ---- */
+.signal-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--bg-inset);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.signal-toggle input {
+  position: absolute;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+.signal-toggle .signal-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  transition: background 0.15s ease, box-shadow 0.15s ease;
+}
+.signal-toggle input:checked ~ .signal-dot {
+  background: var(--signal);
+  box-shadow: 0 0 8px 1px var(--signal-dim);
+}
+.signal-toggle input:focus-visible ~ .signal-dot {
+  outline: 2px solid var(--live);
+  outline-offset: 4px;
+}
+.signal-toggle-small {
+  width: 26px;
+  height: 26px;
+}
+.signal-toggle-small .signal-dot {
+  width: 7px;
+  height: 7px;
+}
+
+/* ---- forms ---- */
+.field-row {
+  display: flex;
+  gap: var(--space-6);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-2);
+}
+.field-row form,
+.field-row > div {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.field-row select[multiple] {
+  height: auto;
+  min-width: 200px;
+}
+label {
+  color: var(--text-tertiary);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+select,
+input[type="text"] {
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  padding: 7px 10px;
+  font-size: 13px;
+  font-family: var(--font-sans);
+  min-width: 180px;
+}
+select:focus,
+input:focus {
+  outline: none;
+  border-color: var(--live);
+}
+
+/* ---- tables ---- */
+.settings-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.settings-table th {
+  text-align: left;
+  color: var(--text-tertiary);
+  font-weight: 600;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: var(--space-2) var(--space-2);
+  border-bottom: 1px solid var(--border);
+}
+.settings-table td {
+  padding: var(--space-2);
+  border-bottom: 1px solid var(--border-soft);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.settings-table td:first-child {
+  font-family: var(--font-sans);
+}
+.settings-table select {
+  min-width: 140px;
+}
+
+/* ---- channel exclusion list ---- */
+.channel-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-6);
+}
+.channel-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+/* ---- guild grid (server picker) ---- */
+.guild-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: var(--space-4);
+}
+.guild-card {
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+.guild-card-missing {
+  border-style: dashed;
+}
+.guild-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+.guild-icon-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-inset);
+  color: var(--text-tertiary);
+  font-weight: 700;
+}
+.guild-name {
+  font-weight: 600;
+  font-size: 14px;
+}

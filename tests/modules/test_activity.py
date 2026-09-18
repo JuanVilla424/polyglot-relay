@@ -250,7 +250,7 @@ def test_process_guild_digest_seeds_silently_on_first_run(tmp_path, monkeypatch)
     core_storage.set_module_enabled(1, "activity", True)
     guild = _make_guild(1, [])
     report_mock = AsyncMock()
-    monkeypatch.setattr(scheduler, "report_to_log_channel", report_mock)
+    monkeypatch.setattr(scheduler, "report_to_guild_log", report_mock)
 
     asyncio.run(scheduler._process_guild_digest(MagicMock(), guild, now=1_000_000))
 
@@ -266,7 +266,7 @@ def test_process_guild_digest_posts_once_due_and_updates_the_timestamp(tmp_path,
     storage.set_last_digest_sent_at(1, now - logic.DIGEST_INTERVAL_DAYS * 86400)
     guild = _make_guild(1, [])
     report_mock = AsyncMock()
-    monkeypatch.setattr(scheduler, "report_to_log_channel", report_mock)
+    monkeypatch.setattr(scheduler, "report_to_guild_log", report_mock)
 
     asyncio.run(scheduler._process_guild_digest(MagicMock(), guild, now))
 
@@ -282,7 +282,7 @@ def test_process_guild_digest_does_nothing_before_its_due(tmp_path, monkeypatch)
     storage.set_last_digest_sent_at(1, now - 1 * 86400)
     guild = _make_guild(1, [])
     report_mock = AsyncMock()
-    monkeypatch.setattr(scheduler, "report_to_log_channel", report_mock)
+    monkeypatch.setattr(scheduler, "report_to_guild_log", report_mock)
 
     asyncio.run(scheduler._process_guild_digest(MagicMock(), guild, now))
 
@@ -296,7 +296,7 @@ def test_process_guild_digest_skips_a_guild_with_the_module_disabled(tmp_path, m
     storage.set_last_digest_sent_at(1, now - logic.DIGEST_INTERVAL_DAYS * 86400)
     guild = _make_guild(1, [])
     report_mock = AsyncMock()
-    monkeypatch.setattr(scheduler, "report_to_log_channel", report_mock)
+    monkeypatch.setattr(scheduler, "report_to_guild_log", report_mock)
 
     asyncio.run(scheduler._process_guild_digest(MagicMock(), guild, now))
 

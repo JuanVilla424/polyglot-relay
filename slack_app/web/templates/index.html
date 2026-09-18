@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>polyglot-relay — Slack status</title>
+  <style>
+    /* Same relay/signal language as the Discord dashboard (app/web/static/style.css),
+       condensed inline since this is a single status page, not worth a static mount for. */
+    body {
+      margin: 0;
+      background: #14161a;
+      color: #e9eaed;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+    }
+    .card {
+      background: #1a1d22;
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      border-radius: 10px;
+      padding: 32px 40px;
+      text-align: center;
+      max-width: 360px;
+    }
+    h1 {
+      font-family: ui-monospace, "SF Mono", Consolas, monospace;
+      font-size: 16px;
+      font-weight: 700;
+      margin: 0 0 16px;
+    }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: ui-monospace, "SF Mono", Consolas, monospace;
+      font-size: 13px;
+      border: 1px solid {{ 'rgba(242,169,59,0.28)' if connected else 'rgba(229,99,106,0.16)' }};
+      color: {{ '#f2a93b' if connected else '#e5636a' }};
+      border-radius: 999px;
+      padding: 4px 12px;
+      margin-bottom: 12px;
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+      {% if connected %}box-shadow: 0 0 6px 1px #f2a93b;{% endif %}
+    }
+    p { color: #a6acb6; font-size: 13px; line-height: 1.5; }
+    code { color: #e9eaed; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>polyglot-relay · Slack</h1>
+    <div class="chip"><span class="dot"></span>{{ "connected" if connected else "not connected" }}</div>
+    {% if connected %}
+      <p>Workspace: <code>{{ team_name }}</code></p>
+      <p>Translation is entirely per-user in Slack itself — run <code>/polyglot-lang</code> to set your language.</p>
+    {% else %}
+      <p>Could not reach Slack's API right now.</p>
+    {% endif %}
+  </div>
+</body>
+</html>

@@ -27,3 +27,8 @@ DEFAULT_TARGET_LANGUAGE = (os.getenv("DEFAULT_TARGET_LANGUAGE") or "en").lower()
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 USER_LANGUAGES_PATH = DATA_DIR / "user_languages.json"
+
+# Status page (slack_app/web) -- see app/config.py's DASHBOARD_PORT for why
+# this is a separate port from the Discord stack's dashboard: they're two
+# fully separate Docker stacks, per the existing Slack-adapter separation.
+DASHBOARD_PORT = int(os.getenv("DASHBOARD_PORT", "8081"))

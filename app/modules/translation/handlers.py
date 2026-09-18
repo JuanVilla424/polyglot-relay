@@ -48,7 +48,7 @@ async def handle_reaction_add(
 
     # Anti-amplification: never translate (re-publish) content written by a
     # quarantined member, no matter who reacted. Claimed so no module retries.
-    if checks.is_subject(getattr(message, "author", None)):
+    if checks.is_subject(getattr(message, "author", None), payload.guild_id):
         return True
 
     logger.info(

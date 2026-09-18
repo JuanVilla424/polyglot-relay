@@ -1,5 +1,10 @@
 from app import storage
-from app.config import CANCELLED_EVENTS_PATH, EVENTS_PATH, GAME_EVENT_ANNOUNCEMENTS_PATH
+from app.config import (
+    CANCELLED_EVENTS_PATH,
+    EVENTS_PATH,
+    GAME_EVENT_ANNOUNCEMENTS_PATH,
+    REALM_BUFF_PATH,
+)
 
 
 def get_event(message_id: int) -> dict | None:
@@ -39,6 +44,25 @@ def save_announcement(message_id: int, announcement: dict) -> None:
 def all_announcements() -> dict[str, dict]:
     """Every tracked game-event announcement across every guild, keyed by message id."""
     return storage.read_json(GAME_EVENT_ANNOUNCEMENTS_PATH)
+
+
+def get_realm_buff(guild_id: int) -> dict | None:
+    """This guild's daily realm-buff reminder setup, if configured -- channel_id,
+    time_utc ("HH:MM"), ping_role_ids, anchors ([{date, buff, reason}], date-ordered),
+    reminded_dates. There's no command for it: it's seeded per guild by hand."""
+    return storage.read_json(REALM_BUFF_PATH).get(str(guild_id))
+
+
+def save_realm_buff(guild_id: int, config: dict) -> None:
+    """Create or overwrite this guild's realm-buff reminder setup."""
+    data = storage.read_json(REALM_BUFF_PATH)
+    data[str(guild_id)] = config
+    storage.write_json(REALM_BUFF_PATH, data)
+
+
+def all_realm_buffs() -> dict[str, dict]:
+    """Every guild's realm-buff reminder setup, keyed by guild id (as a string)."""
+    return storage.read_json(REALM_BUFF_PATH)
 
 
 def record_cancellation(guild_id: int, title: str, cancelled_at: int, max_age_seconds: int) -> None:

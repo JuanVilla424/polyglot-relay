@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta, timezone
+
 import discord
 from discord.ext import tasks
 
@@ -6,8 +8,12 @@ from app.logger import logger
 from app.modules.events import storage
 from app.modules.events.logic import (
     EVERYONE_REMINDER_OFFSET_MINUTES,
+    REALM_BUFF_GRACE_SECONDS,
+    REALM_BUFF_REMINDED_DATES_KEPT_DAYS,
     REMINDER_OFFSETS_MINUTES,
+    build_realm_buff_reminder_text,
     build_reminder_text,
+    realm_buff_slot,
     send_to_announcements_channel,
 )
 
@@ -70,17 +76,64 @@ async def _process_announcement_reminder(
         return
 
     await send_to_announcements_channel(
-        client, build_reminder_text(announcement["title"], announcement["timestamp"])
+        client,
+        announcement["guild_id"],
+        build_reminder_text(announcement["title"], announcement["timestamp"]),
     )
     announcement["reminded"] = True
     storage.save_announcement(message_id, announcement)
 
 
+async def _process_realm_buff_reminder(
+    client: discord.Client, guild_id: int, config: dict, now: int
+) -> None:
+    """Post this guild's daily realm-buff reminder once its slot arrives, once.
+
+    Checks yesterday's slot too, so a slot late in the UTC day whose grace
+    window crosses midnight is still caught. A slot missed by more than the
+    grace window (bot down) is skipped, not posted late. Like event
+    reminders, an unresolvable channel still marks the day as done rather
+    than retrying every minute.
+    """
+    today = datetime.fromtimestamp(now, tz=timezone.utc).date()
+    reminded = config.get("reminded_dates", [])
+    for day in (today - timedelta(days=1), today):
+        slot = realm_buff_slot(day, config["time_utc"])
+        if not slot <= now < slot + REALM_BUFF_GRACE_SECONDS or day.isoformat() in reminded:
+            continue
+
+        guild = client.get_guild(guild_id)
+        channel = await resolve_text_channel(client, config["channel_id"])
+        if guild is None or channel is None:
+            logger.warning(
+                "realm buff reminder for guild %s skipped: guild or channel unavailable", guild_id
+            )
+        else:
+            text = build_realm_buff_reminder_text(config, guild, day)
+            try:
+                await channel.send(
+                    text,
+                    allowed_mentions=discord.AllowedMentions(
+                        users=True, roles=False, everyone=False
+                    ),
+                )
+                logger.info("sent the realm buff reminder for %s in guild %s", day, guild_id)
+            except discord.HTTPException:
+                logger.warning("could not send the realm buff reminder for guild %s", guild_id)
+
+        oldest_kept = (today - timedelta(days=REALM_BUFF_REMINDED_DATES_KEPT_DAYS)).isoformat()
+        config["reminded_dates"] = [d for d in reminded if d >= oldest_kept] + [day.isoformat()]
+        storage.save_realm_buff(guild_id, config)
+
+
 @tasks.loop(minutes=1)
 async def reminder_loop(client: discord.Client) -> None:
-    """Check every tracked event and game-event announcement for what's now due."""
+    """Check every tracked event, game-event announcement and realm-buff
+    setup for what's now due."""
     now = int(discord.utils.utcnow().timestamp())
     for message_id_str, event in list(storage.all_events().items()):
         await _process_event_reminders(client, int(message_id_str), event, now)
     for message_id_str, announcement in list(storage.all_announcements().items()):
         await _process_announcement_reminder(client, int(message_id_str), announcement, now)
+    for guild_id_str, config in list(storage.all_realm_buffs().items()):
+        await _process_realm_buff_reminder(client, int(guild_id_str), config, now)

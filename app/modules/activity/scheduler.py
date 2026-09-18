@@ -2,7 +2,7 @@ import discord
 from discord.ext import tasks
 
 from app import storage as core_storage
-from app.discord_utils import report_to_log_channel
+from app.discord_utils import report_to_guild_log
 from app.modules.activity import storage
 from app.modules.activity.logic import DEFAULT_INACTIVE_DAYS, build_activity_report, is_digest_due
 
@@ -25,7 +25,9 @@ async def _process_guild_digest(client: discord.Client, guild: discord.Guild, no
         return
 
     report = await build_activity_report(guild, DEFAULT_INACTIVE_DAYS)
-    await report_to_log_channel(client, f"📋 **Weekly activity report — {guild.name}**\n{report}")
+    await report_to_guild_log(
+        client, guild.id, f"📋 **Weekly activity report — {guild.name}**\n{report}"
+    )
     storage.set_last_digest_sent_at(guild.id, now)
 
 

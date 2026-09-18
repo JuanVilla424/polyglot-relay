@@ -6,13 +6,13 @@ from unittest.mock import AsyncMock, MagicMock
 import discord
 
 from app import storage as core_storage
-from app.modules import checks
 from app.modules.translation import commands, handlers, logic, scheduler, storage
 from core.lang_codes import ISO_TO_FLAG, ISO_TO_FLORES, color_for
 
 
 def _use_tmp_store(tmp_path, monkeypatch):
     monkeypatch.setattr(core_storage, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(core_storage, "HONEYPOT_CONFIG_PATH", tmp_path / "honeypot_config.json")
     monkeypatch.setattr(storage, "USER_LANGUAGES_PATH", tmp_path / "user_languages.json")
     monkeypatch.setattr(storage, "ROLE_LANGUAGES_PATH", tmp_path / "role_languages.json")
     monkeypatch.setattr(storage, "SERVER_LANGUAGE_PATH", tmp_path / "server_language.json")
@@ -1212,7 +1212,7 @@ def test_handle_reaction_add_claims_but_never_translates_a_subject_authored_mess
     member is claimed (True) but never translated -- nobody can make the bot
     re-publish a marked account's content through a translation embed."""
     _use_tmp_store(tmp_path, monkeypatch)
-    monkeypatch.setattr(checks, "SUBJECT_ROLE_ID", 555)
+    core_storage.set_honeypot_config(1, channel_id=999, subject_role_id=555)
     storage.set_delivery_mode(1, "reactions")
     message = _make_message(100, content="scam text")
     message.author.roles = [MagicMock(id=555)]

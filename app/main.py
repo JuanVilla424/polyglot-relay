@@ -1,17 +1,33 @@
+import asyncio
+import signal
 from pathlib import Path
 
 import discord
+import uvicorn
 from discord import app_commands
 from discord.ext import tasks
 
 from app import discord_utils, honeypot, storage
-from app.config import DISCORD_BOT_TOKEN
+from app.config import (
+    ANNOUNCEMENTS_CHANNEL_ID,
+    DASHBOARD_PORT,
+    DISCORD_BOT_TOKEN,
+    GUEST_ROLE_ID,
+    HONEYPOT_CHANNEL_ID,
+    LOG_CHANNEL_ID,
+    MEMBER_ROLE_ID,
+    SUBJECT_ROLE_ID,
+    VERIFIED_ROLE_ID,
+    VERIFY_APPROVER_ROLE_IDS,
+    VERIFY_CHANNEL_ID,
+)
 from app.logger import logger
 from app.modules import MODULES, checks
 from app.modules.activity.scheduler import activity_digest_loop
 from app.modules.events.scheduler import reminder_loop
 from app.modules.events.views import EventView
 from app.modules.translation.scheduler import cleanup_loop
+from app.web.server import create_app
 
 intents = discord.Intents.default()
 intents.message_content = True
@@ -34,11 +50,59 @@ def _active_modules(guild_id: int) -> list:
     return [module for name, module in MODULES.items() if storage.is_module_enabled(guild_id, name)]
 
 
+def _migrate_guild_settings_from_env() -> None:
+    """One-time bridge from the old global-.env settings to per-guild storage.
+
+    Runs on every connect, but only ever fills in a guild that has NOTHING
+    saved yet -- never overwrites a value set later via the dashboard or a
+    slash command, and a guild added after this migration existed (i.e. any
+    guild besides the one(s) already running when it shipped) simply starts
+    unconfigured instead of inheriting another server's settings.
+    """
+    for guild in client.guilds:
+        if storage.get_guild_log_channel(guild.id) is None and LOG_CHANNEL_ID:
+            storage.set_guild_log_channel(guild.id, LOG_CHANNEL_ID)
+            logger.info("migrated guild log channel for guild %s from .env", guild.id)
+
+        if storage.get_announcements_channel(guild.id) is None and ANNOUNCEMENTS_CHANNEL_ID:
+            storage.set_announcements_channel(guild.id, ANNOUNCEMENTS_CHANNEL_ID)
+            logger.info("migrated announcements channel for guild %s from .env", guild.id)
+
+        if (
+            storage.get_verification_config(guild.id) is None
+            and VERIFY_CHANNEL_ID
+            and VERIFIED_ROLE_ID
+            and MEMBER_ROLE_ID
+            and VERIFY_APPROVER_ROLE_IDS
+        ):
+            storage.set_verification_config(
+                guild.id,
+                channel_id=VERIFY_CHANNEL_ID,
+                verified_role_id=VERIFIED_ROLE_ID,
+                member_role_id=MEMBER_ROLE_ID,
+                approver_role_ids=VERIFY_APPROVER_ROLE_IDS,
+                guest_role_id=GUEST_ROLE_ID,
+            )
+            logger.info("migrated verification config for guild %s from .env", guild.id)
+
+        if (
+            storage.get_honeypot_config(guild.id) is None
+            and HONEYPOT_CHANNEL_ID
+            and SUBJECT_ROLE_ID
+        ):
+            storage.set_honeypot_config(
+                guild.id, channel_id=HONEYPOT_CHANNEL_ID, subject_role_id=SUBJECT_ROLE_ID
+            )
+            logger.info("migrated honeypot config for guild %s from .env", guild.id)
+
+
 @client.event
 async def on_ready():
-    """Sync application commands, and start the background loops, once logged in."""
+    """Sync application commands, migrate any un-migrated guild settings from
+    .env, and start the background loops, once logged in."""
     await tree.sync()
     client.add_view(EventView())
+    _migrate_guild_settings_from_env()
     if not _heartbeat.is_running():
         _heartbeat.start()
     if not reminder_loop.is_running():
@@ -70,7 +134,7 @@ async def on_message(message: discord.Message):
         return
     if await honeypot.handle_honeypot_message(client, message):
         return
-    if checks.is_subject(message.author):
+    if checks.is_subject(message.author, message.guild.id):
         return
     for module in _active_modules(message.guild.id):
         handler = getattr(module.handlers, "handle_message", None)
@@ -88,7 +152,7 @@ async def on_raw_reaction_add(payload: discord.RawReactionActionEvent) -> None:
     """
     if payload.user_id == client.user.id or payload.guild_id is None:
         return
-    if checks.is_subject(_reaction_member(payload)):
+    if checks.is_subject(_reaction_member(payload), payload.guild_id):
         return
     for module in _active_modules(payload.guild_id):
         handler = getattr(module.handlers, "handle_reaction_add", None)
@@ -101,7 +165,7 @@ async def on_raw_reaction_remove(payload: discord.RawReactionActionEvent) -> Non
     """Dispatch a reaction removal to the first active module that claims it."""
     if payload.user_id == client.user.id or payload.guild_id is None:
         return
-    if checks.is_subject(_reaction_member(payload)):
+    if checks.is_subject(_reaction_member(payload), payload.guild_id):
         return
     for module in _active_modules(payload.guild_id):
         handler = getattr(module.handlers, "handle_reaction_remove", None)
@@ -139,8 +203,9 @@ async def polyglot_modules(
         f"`{module.value}` module {'enabled' if enabled else 'disabled'} for this server.",
         ephemeral=True,
     )
-    await discord_utils.report_to_log_channel(
+    await discord_utils.report_to_guild_log(
         interaction.client,
+        interaction.guild_id,
         f"🌐 {interaction.user.mention} {'enabled' if enabled else 'disabled'} "
         f"the `{module.value}` module",
     )
@@ -225,9 +290,41 @@ def _register_module_commands() -> None:
 _register_module_commands()
 
 
+async def _run() -> None:
+    """Run the Discord gateway connection and the dashboard's web server as
+    two tasks on the same event loop -- the dashboard needs live access to
+    `client`'s cached guilds/roles/channels, and both need to share a single
+    graceful-shutdown path so `docker stop` (SIGTERM) still works cleanly."""
+    web_server = uvicorn.Server(
+        uvicorn.Config(create_app(client), host="0.0.0.0", port=DASHBOARD_PORT, log_level="warning")
+    )
+    # Uvicorn installs its own SIGINT/SIGTERM handlers by default, which would
+    # fight with discord.py's -- shutdown is driven from the one handler below.
+    web_server.install_signal_handlers = lambda: None
+
+    async def _shutdown() -> None:
+        logger.info("shutting down (signal received)")
+        web_server.should_exit = True
+        await client.close()
+
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, lambda: asyncio.create_task(_shutdown()))
+
+    async with client:
+        results = await asyncio.gather(
+            client.start(DISCORD_BOT_TOKEN), web_server.serve(), return_exceptions=True
+        )
+    for result in results:
+        # CancelledError (the expected outcome of a signal-driven shutdown) is a
+        # BaseException, not an Exception, so it never matches here.
+        if isinstance(result, Exception):
+            logger.error("a run task exited with an error", exc_info=result)
+
+
 def main():
-    """Entry point: run the Discord client."""
-    client.run(DISCORD_BOT_TOKEN)
+    """Entry point: run the Discord client and dashboard together."""
+    asyncio.run(_run())
 
 
 if __name__ == "__main__":

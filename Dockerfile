@@ -18,4 +18,6 @@ RUN useradd --create-home botuser \
 
 USER botuser
 
+EXPOSE 8080
+
 CMD ["python", "-m", "app.main"]

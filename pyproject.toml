@@ -16,6 +16,17 @@ bump2version = "^1.0.0"
 python-dotenv = "^1.0.1"
 httpx = "^0.27.0"
 
+# Admin dashboard (app/web + slack_app/web), embedded in both adapter
+# processes -- shared "main" group so both images get it without a
+# platform-specific dependency split.
+fastapi = "^0.115.0"
+uvicorn = { extras = ["standard"], version = "^0.32.0" }
+itsdangerous = "^2.2.0"
+jinja2 = "^3.1.4"
+# Required by FastAPI's Form(...) parsing (routes_settings.py) even though
+# nothing here uploads a file.
+python-multipart = "^0.0.12"
+
 # One platform SDK per adapter image: the Discord Dockerfile installs
 # main,discord and the Slack one main,slack -- neither ships the other's SDK.
 [tool.poetry.group.discord.dependencies]

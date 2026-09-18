@@ -51,6 +51,11 @@ services:
     environment:
       - LIBRETRANSLATE_URL=http://libretranslate:5000
       - NLLB_URL=http://nllb:8000
+    # The dashboard's web server -- the first inbound port this stack has
+    # ever needed. Put a reverse proxy (Cloudflare/nginx) in front of this in
+    # production; nothing here terminates TLS on its own.
+    ports:
+      - "8080:8080"
     healthcheck:
       test: ["CMD-SHELL", "find /tmp/healthy -mmin -1 | grep -q ."]
       interval: 15s
