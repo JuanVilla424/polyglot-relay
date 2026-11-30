@@ -99,7 +99,7 @@ def test_createpoll_posts_the_poll_and_reports_to_the_log_channel(tmp_path, monk
     _use_tmp_store(tmp_path, monkeypatch)
     interaction = _make_interaction()
     report_mock = AsyncMock()
-    monkeypatch.setattr(commands, "report_to_log_channel", report_mock)
+    monkeypatch.setattr(commands, "report_to_guild_log", report_mock)
 
     asyncio.run(commands.createpoll.callback(interaction, "Attack at dawn?", "Yes; No", 12))
 
@@ -109,7 +109,7 @@ def test_createpoll_posts_the_poll_and_reports_to_the_log_channel(tmp_path, monk
     assert sent_poll.question == "Attack at dawn?"
     assert sent_poll.duration == dt.timedelta(hours=12)
     report_mock.assert_awaited_once()
-    sent_text = report_mock.call_args.args[1]
+    sent_text = report_mock.call_args.args[2]
     assert "555" in sent_text
     assert "Attack at dawn?" in sent_text
 
@@ -118,7 +118,7 @@ def test_createpoll_defaults_to_the_default_duration_when_not_specified(tmp_path
     """Not passing duration_hours falls back to the module's default."""
     _use_tmp_store(tmp_path, monkeypatch)
     interaction = _make_interaction()
-    monkeypatch.setattr(commands, "report_to_log_channel", AsyncMock())
+    monkeypatch.setattr(commands, "report_to_guild_log", AsyncMock())
 
     asyncio.run(commands.createpoll.callback(interaction, "Q?", "A; B"))
 
@@ -153,7 +153,7 @@ def test_end_poll_ends_the_poll_and_reports_to_the_log_channel(tmp_path, monkeyp
     _use_tmp_store(tmp_path, monkeypatch)
     interaction = _make_interaction()
     report_mock = AsyncMock()
-    monkeypatch.setattr(commands, "report_to_log_channel", report_mock)
+    monkeypatch.setattr(commands, "report_to_guild_log", report_mock)
     poll = logic.build_poll("Attack at dawn?", ["Yes", "No"], duration_hours=24)
     message = _make_poll_message(poll=poll)
 
@@ -162,7 +162,7 @@ def test_end_poll_ends_the_poll_and_reports_to_the_log_channel(tmp_path, monkeyp
     message.end_poll.assert_awaited_once()
     interaction.response.send_message.assert_awaited_once_with("Poll ended.", ephemeral=True)
     report_mock.assert_awaited_once()
-    sent_text = report_mock.call_args.args[1]
+    sent_text = report_mock.call_args.args[2]
     assert "555" in sent_text
     assert "Attack at dawn?" in sent_text
 

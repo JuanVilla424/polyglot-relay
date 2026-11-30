@@ -1,12 +1,12 @@
 import discord
 from discord import app_commands
 
-from app.discord_utils import report_to_log_channel
+from app import storage as core_storage
+from app.discord_utils import report_to_guild_log
 from app.logger import logger
 from app.modules.checks import ModuleDisabledError, require_enabled
 from app.modules.events import storage
 from app.modules.events.logic import (
-    ANNOUNCEMENTS_CHANNEL_ID,
     DEFAULT_ANNOUNCEMENT_REMINDER_MINUTES,
     DEFAULT_EVENT_DURATION_MINUTES,
     REMINDER_OFFSETS_MINUTES,
@@ -51,14 +51,16 @@ async def _announce_event_schedule(
     instead of looking like a brand-new event. Skipped when the event was created
     in the announcements channel itself -- no point announcing it twice there.
     """
-    if interaction.channel_id == ANNOUNCEMENTS_CHANNEL_ID:
+    if interaction.channel_id == core_storage.get_announcements_channel(interaction.guild_id):
         return
     now = int(discord.utils.utcnow().timestamp())
     if storage.pop_recent_cancellation(interaction.guild_id, title, now, RESCHEDULE_WINDOW_SECONDS):
         text = build_reschedule_text(title, event_timestamp)
     else:
         text = build_announcement_text(title, event_timestamp)
-    await send_to_announcements_channel(interaction.client, f"{text}\n{sent.jump_url}")
+    await send_to_announcements_channel(
+        interaction.client, interaction.guild_id, f"{text}\n{sent.jump_url}"
+    )
 
 
 @app_commands.command(
@@ -244,9 +246,11 @@ async def announceevent(  # pylint: disable=too-many-arguments,too-many-position
             "This command only works inside a server.", ephemeral=True
         )
         return
-    if ANNOUNCEMENTS_CHANNEL_ID is None:
+    if core_storage.get_announcements_channel(interaction.guild_id) is None:
         await interaction.response.send_message(
-            "ANNOUNCEMENTS_CHANNEL_ID isn't configured -- set it in .env first.", ephemeral=True
+            "This server's announcements channel isn't configured -- set it from the "
+            "admin dashboard first.",
+            ephemeral=True,
         )
         return
 
@@ -268,11 +272,11 @@ async def announceevent(  # pylint: disable=too-many-arguments,too-many-position
     }
 
     sent = await send_to_announcements_channel(
-        interaction.client, build_announcement_text(title, event_timestamp)
+        interaction.client, interaction.guild_id, build_announcement_text(title, event_timestamp)
     )
     if sent is None:
         await interaction.response.send_message(
-            "Could not post to the announcements channel -- check ANNOUNCEMENTS_CHANNEL_ID "
+            "Could not post to the announcements channel -- check the configured channel "
             "and the bot's permissions there.",
             ephemeral=True,
         )
@@ -283,8 +287,10 @@ async def announceevent(  # pylint: disable=too-many-arguments,too-many-position
         announcement["discord_event_id"] = scheduled_event.id
 
     storage.save_announcement(sent.id, announcement)
-    await report_to_log_channel(
-        interaction.client, f"📅 <@{interaction.user.id}> announced **{title}**"
+    await report_to_guild_log(
+        interaction.client,
+        interaction.guild_id,
+        f"📅 <@{interaction.user.id}> announced **{title}**",
     )
 
     await interaction.response.send_message(f"Announced **{title}**.", ephemeral=True)

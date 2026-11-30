@@ -3,6 +3,23 @@ from discord import app_commands
 from app import storage
 
 
+def is_subject(member, guild_id: int) -> bool:
+    """True when member carries this guild's quarantine role, if it has one
+    configured (app/storage.py::get_honeypot_config).
+
+    None-safe on both sides: no honeypot config for this guild, a missing
+    member (uncached, DM), or a user object without roles never quarantines
+    anyone.
+    """
+    if member is None:
+        return False
+    honeypot_config = storage.get_honeypot_config(guild_id)
+    subject_role_id = honeypot_config.get("subject_role_id") if honeypot_config else None
+    if subject_role_id is None:
+        return False
+    return any(role.id == subject_role_id for role in getattr(member, "roles", []))
+
+
 class ModuleDisabledError(app_commands.CheckFailure):
     """Raised when a command's module isn't enabled for the guild it was run in."""
 

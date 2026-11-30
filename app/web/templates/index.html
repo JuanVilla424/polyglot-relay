@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}polyglot-relay — dashboard{% endblock %}
+{% block content %}
+<section class="hero">
+  <h1>Self-hosted translation for your Discord server</h1>
+  <p class="lede">
+    No character limits, no paywalled languages, nothing leaves your own infrastructure.
+    Manage modules, languages, and delivery behavior from here instead of slash commands.
+  </p>
+  {% if not configured %}
+    <p class="notice">Dashboard login isn't configured on this deployment yet.</p>
+  {% elif user %}
+    <a class="btn btn-primary" href="/guilds">Go to my servers</a>
+  {% else %}
+    <a class="btn btn-primary" href="/auth/login">Login with Discord</a>
+    {% if invite_url %}
+      <a class="btn btn-secondary" href="{{ invite_url }}">Add to Server</a>
+    {% endif %}
+  {% endif %}
+</section>
+{% endblock %}

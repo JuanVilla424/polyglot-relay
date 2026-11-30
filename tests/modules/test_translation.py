@@ -7,11 +7,12 @@ import discord
 
 from app import storage as core_storage
 from app.modules.translation import commands, handlers, logic, scheduler, storage
-from app.modules.translation.lang_codes import ISO_TO_FLAG, ISO_TO_FLORES, color_for
+from core.lang_codes import ISO_TO_FLAG, ISO_TO_FLORES, color_for
 
 
 def _use_tmp_store(tmp_path, monkeypatch):
     monkeypatch.setattr(core_storage, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(core_storage, "HONEYPOT_CONFIG_PATH", tmp_path / "honeypot_config.json")
     monkeypatch.setattr(storage, "USER_LANGUAGES_PATH", tmp_path / "user_languages.json")
     monkeypatch.setattr(storage, "ROLE_LANGUAGES_PATH", tmp_path / "role_languages.json")
     monkeypatch.setattr(storage, "SERVER_LANGUAGE_PATH", tmp_path / "server_language.json")
@@ -1202,6 +1203,32 @@ def test_handle_reaction_add_skips_excluded_channel(tmp_path, monkeypatch):
     claimed = asyncio.run(handlers.handle_reaction_add(client, payload))
 
     assert claimed is False
+
+
+def test_handle_reaction_add_claims_but_never_translates_a_subject_authored_message(
+    tmp_path, monkeypatch
+):
+    """Anti-amplification: a flag reaction on a message written by a quarantined
+    member is claimed (True) but never translated -- nobody can make the bot
+    re-publish a marked account's content through a translation embed."""
+    _use_tmp_store(tmp_path, monkeypatch)
+    core_storage.set_honeypot_config(1, channel_id=999, subject_role_id=555)
+    storage.set_delivery_mode(1, "reactions")
+    message = _make_message(100, content="scam text")
+    message.author.roles = [MagicMock(id=555)]
+    channel = MagicMock(spec=discord.TextChannel)
+    channel.fetch_message = AsyncMock(return_value=message)
+    client = MagicMock(get_channel=MagicMock(return_value=channel))
+    translate = AsyncMock(side_effect=AssertionError("must not translate"))
+    monkeypatch.setattr(logic.translator, "translate", translate)
+    payload = _make_reaction_payload(
+        user_id=200, guild_id=1, channel_id=10, message_id=20, emoji="🇪🇸"
+    )
+
+    claimed = asyncio.run(handlers.handle_reaction_add(client, payload))
+
+    assert claimed is True
+    translate.assert_not_awaited()
 
 
 def test_handle_reaction_add_translates_and_replies_on_a_recognized_flag(tmp_path, monkeypatch):

@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}My servers — polyglot-relay{% endblock %}
+{% block content %}
+<h1>Your servers</h1>
+<p class="lede">Every server where you have the Manage Server permission.</p>
+<div class="guild-grid">
+  {% for guild in guilds %}
+    <div class="guild-card {% if not guild.bot_present %}guild-card-missing{% endif %}">
+      {% if guild.icon_url %}
+        <img class="guild-icon" src="{{ guild.icon_url }}" alt="" />
+      {% else %}
+        <div class="guild-icon guild-icon-placeholder">{{ guild.name[0] }}</div>
+      {% endif %}
+      <div class="guild-name">{{ guild.name }}</div>
+      {% if guild.bot_present %}
+        <a class="btn btn-primary" href="/guilds/{{ guild.id }}">Manage</a>
+      {% elif invite_url %}
+        <a class="btn btn-secondary" href="{{ invite_url }}&guild_id={{ guild.id }}&disable_guild_select=true">Add to this server</a>
+      {% else %}
+        <span class="notice">Bot not invited yet</span>
+      {% endif %}
+    </div>
+  {% else %}
+    <p>No servers where you have Manage Server yet.</p>
+  {% endfor %}
+</div>
+{% endblock %}

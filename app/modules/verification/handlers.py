@@ -1,5 +1,6 @@
 import discord
 
+from app import storage
 from app.discord_utils import resolve_text_channel
 from app.modules.verification import logic
 
@@ -13,12 +14,15 @@ async def handle_reaction_add(
     Returns True once it acts (claiming the reaction so no other module tries
     it), False otherwise -- same contract as translation/events.
     """
+    if payload.guild_id is None:
+        return False
+    config = storage.get_verification_config(payload.guild_id)
     is_relevant = (
-        logic.is_configured()
+        config is not None
         and str(payload.emoji) == logic.APPROVAL_EMOJI
-        and payload.channel_id == logic.VERIFY_CHANNEL_ID
+        and payload.channel_id == config["channel_id"]
         and payload.member is not None
-        and logic.is_approver(payload.member)
+        and logic.is_approver(payload.member, payload.guild_id)
     )
     if not is_relevant:
         return False

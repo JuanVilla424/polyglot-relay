@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{% block title %}polyglot-relay{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">polyglot-relay</a>
+    <span class="relay-chip" id="relay-chip" data-state="pending">
+      <span class="signal-dot"></span><span id="relay-chip-label">checking relay&hellip;</span>
+    </span>
+    {% if user %}
+      <nav class="topnav">
+        <a href="/guilds">My servers</a>
+        <span class="user">{{ user.username }}</span>
+        <a href="/auth/logout" class="btn btn-ghost">Log out</a>
+      </nav>
+    {% endif %}
+  </header>
+  <main class="page">
+    {% block content %}{% endblock %}
+  </main>
+  <script>
+    fetch("/healthz").then(function (r) { return r.json(); }).then(function (data) {
+      var chip = document.getElementById("relay-chip");
+      var label = document.getElementById("relay-chip-label");
+      if (data.discord_ready) {
+        chip.dataset.state = "on";
+        label.textContent = "relay online";
+      } else {
+        chip.dataset.state = "off";
+        label.textContent = "connecting…";
+      }
+    }).catch(function () {
+      var chip = document.getElementById("relay-chip");
+      chip.dataset.state = "off";
+      document.getElementById("relay-chip-label").textContent = "relay unreachable";
+    });
+  </script>
+</body>
+</html>

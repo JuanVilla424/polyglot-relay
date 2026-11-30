@@ -1,10 +1,11 @@
 import re
+from datetime import date as calendar_date
 from datetime import datetime, timedelta, timezone
 
 import discord
 
-from app.config import ANNOUNCEMENTS_CHANNEL_ID
-from app.discord_utils import report_to_log_channel, resolve_text_channel
+from app import storage as core_storage
+from app.discord_utils import report_to_guild_log, resolve_text_channel
 from app.logger import logger
 from app.modules.events import storage
 
@@ -12,7 +13,11 @@ RSVP_EMOJIS = {"✅": "going", "❓": "maybe", "❌": "not_going"}
 RSVP_LABELS = {"going": "✅ Going", "maybe": "❓ Maybe", "not_going": "❌ Not going"}
 
 # Reminders fire this many minutes before the event (0 = at the event itself).
-REMINDER_OFFSETS_MINUTES = [60, 30, 10, 0]
+REMINDER_OFFSETS_MINUTES = [60, 30, 15, 10, 0]
+
+# The ONE offset that pings @everyone -- every other reminder mentions only the
+# members who RSVP'd going.
+EVERYONE_REMINDER_OFFSET_MINUTES = 15
 
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _TIME_RE = re.compile(r"^\d{2}:\d{2}$")
@@ -31,6 +36,25 @@ DEFAULT_ANNOUNCEMENT_REMINDER_MINUTES = 30
 # instead of a brand-new event. 48h covers cancelling today and re-scheduling
 # tomorrow, without a genuinely new event months later matching a stale title.
 RESCHEDULE_WINDOW_SECONDS = 48 * 3600
+
+# Daily realm buff: one buff per day at a fixed UTC time, cycling in this
+# order. An "anchor" pins one date to one buff, and every other day derives
+# from the closest earlier anchor -- so a sync (one day runs a different buff,
+# e.g. to match a Strongest Lord phase) is just one more anchor, and the cycle
+# carries on in order from THAT buff afterward instead of restarting.
+REALM_BUFF_CYCLE = ("research", "gather", "build", "train")
+REALM_BUFF_LABELS = {
+    "research": "Research 🔬",
+    "gather": "Gather 🌾",
+    "build": "Build 🏗️",
+    "train": "Train ⚔️",
+}
+# A reminder more than this late (the bot was down through the slot) is
+# skipped rather than posted hours after the fact as if it were on time.
+REALM_BUFF_GRACE_SECONDS = 3600
+# reminded_dates only needs to cover the grace window; keep a few days so the
+# store never grows a line per day forever.
+REALM_BUFF_REMINDED_DATES_KEPT_DAYS = 3
 
 
 def parse_event_timestamp(date: str, time: str, utc_offset: str) -> int:
@@ -165,8 +189,8 @@ async def cancel_event_and_notify(
         logger.warning("could not post the cancellation notice for event %s", message.id)
 
     await _announce_cancellation(client, event)
-    await report_to_log_channel(
-        client, f"🚫 <@{actor_id}> cancelled the event **{event['title']}**"
+    await report_to_guild_log(
+        client, event["guild_id"], f"🚫 <@{actor_id}> cancelled the event **{event['title']}**"
     )
 
     logger.info("event %s cancelled by %s", message.id, actor_id)
@@ -176,18 +200,22 @@ async def cancel_event_and_notify(
 async def _announce_cancellation(client: discord.Client, event: dict) -> None:
     """Best-effort informational post in the announcements channel, if one is
     configured -- no @everyone: only reminders are urgent enough to ping everyone."""
-    await send_to_announcements_channel(client, f"🚫 **{event['title']}** was cancelled.")
+    await send_to_announcements_channel(
+        client, event["guild_id"], f"🚫 **{event['title']}** was cancelled."
+    )
 
 
 async def send_to_announcements_channel(
-    client: discord.Client, text: str
+    client: discord.Client, guild_id: int, text: str
 ) -> discord.Message | None:
-    """Best-effort post to ANNOUNCEMENTS_CHANNEL_ID, if configured. Returns the sent
-    message (so callers can key storage off its id), or None if nothing was sent.
+    """Best-effort post to this guild's announcements channel, if configured.
+    Returns the sent message (so callers can key storage off its id), or None
+    if nothing was sent.
     """
-    if ANNOUNCEMENTS_CHANNEL_ID is None:
+    channel_id = core_storage.get_announcements_channel(guild_id)
+    if channel_id is None:
         return None
-    channel = await resolve_text_channel(client, ANNOUNCEMENTS_CHANNEL_ID)
+    channel = await resolve_text_channel(client, channel_id)
     if channel is None:
         return None
     try:
@@ -215,3 +243,83 @@ def build_reschedule_text(title: str, timestamp: int) -> str:
     """The announcement for an event re-created right after being cancelled --
     same informational tone as build_announcement_text, no @everyone."""
     return f"🔁 **{title}** was rescheduled — <t:{timestamp}:F> (<t:{timestamp}:R>)"
+
+
+def realm_buff_slot(day: calendar_date, time_utc: str) -> int:
+    """Unix timestamp of this day's buff slot; `time_utc` is "HH:MM" (24h, UTC)."""
+    hour, minute = (int(part) for part in time_utc.split(":"))
+    return int(
+        datetime(day.year, day.month, day.day, hour, minute, tzinfo=timezone.utc).timestamp()
+    )
+
+
+def realm_buff_anchor_for_date(anchors: list[dict], day: calendar_date) -> dict:
+    """The anchor that governs this day: the latest one dated on or before it,
+    or the earliest anchor of all for a day before any anchor exists.
+    Anchor dates are ISO "YYYY-MM-DD" strings, which sort chronologically as-is."""
+    ordered = sorted(anchors, key=lambda anchor: anchor["date"])
+    governing = [anchor for anchor in ordered if anchor["date"] <= day.isoformat()]
+    return governing[-1] if governing else ordered[0]
+
+
+def realm_buff_for_date(anchors: list[dict], day: calendar_date) -> str:
+    """Which buff runs on this day: step through the cycle from the governing
+    anchor, one step per day (Python's modulo keeps days before the anchor in
+    range too)."""
+    anchor = realm_buff_anchor_for_date(anchors, day)
+    offset_days = (day - calendar_date.fromisoformat(anchor["date"])).days
+    index = (REALM_BUFF_CYCLE.index(anchor["buff"]) + offset_days) % len(REALM_BUFF_CYCLE)
+    return REALM_BUFF_CYCLE[index]
+
+
+def realm_buff_sync_for_date(anchors: list[dict], day: calendar_date) -> dict | None:
+    """The sync anchor dated exactly this day, if any. The earliest anchor is
+    the baseline the cycle was seeded from, never a sync."""
+    ordered = sorted(anchors, key=lambda anchor: anchor["date"])
+    for anchor in ordered[1:]:
+        if anchor["date"] == day.isoformat():
+            return anchor
+    return None
+
+
+def build_realm_buff_reminder_text(config: dict, guild: discord.Guild, day: calendar_date) -> str:
+    """The single daily reminder, posted at the slot itself, naming who has to
+    launch the buff.
+
+    Mentions the MEMBERS holding each configured title role, not the roles:
+    the title roles aren't mentionable and the bot has no mention-everyone
+    permission in the buff channel, so a role mention there would ping nobody.
+    Reading membership live also means a title handed to someone else needs
+    no config change. Plain text, no embed, so flag reactions can translate it.
+    """
+    time_utc = config["time_utc"]
+    anchors = config["anchors"]
+    next_day = day + timedelta(days=1)
+    today_label = REALM_BUFF_LABELS[realm_buff_for_date(anchors, day)]
+    next_label = REALM_BUFF_LABELS[realm_buff_for_date(anchors, next_day)]
+
+    sync = realm_buff_sync_for_date(anchors, day)
+    synced = ""
+    if sync is not None:
+        synced = " 🔁 synced"
+        if sync.get("reason"):
+            synced += f" — {sync['reason']}"
+
+    holders = []
+    for role_id in config["ping_role_ids"]:
+        role = guild.get_role(role_id)
+        if role is None or not role.members:
+            logger.warning("realm buff role %s in guild %s has nobody to ping", role_id, guild.id)
+            continue
+        mentions = " ".join(f"<@{member.id}>" for member in role.members)
+        holders.append(f"{role.name} {mentions}")
+
+    launch_line = f"{' · '.join(holders)} — launch it now." if holders else "Launch it now."
+    return "\n".join(
+        [
+            f"👑 Realm buff time — <t:{realm_buff_slot(day, time_utc)}:t> · "
+            f"today's buff: **{today_label}**{synced}",
+            launch_line,
+            f"Next: **{next_label}** <t:{realm_buff_slot(next_day, time_utc)}:R>",
+        ]
+    )

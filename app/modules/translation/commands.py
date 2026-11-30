@@ -1,16 +1,24 @@
 import discord
 from discord import app_commands
 
-from app.discord_utils import report_to_log_channel as _report_language_change
+from app.discord_utils import report_to_guild_log
 from app.logger import logger
-from app.modules.translation import storage, translator
-from app.modules.translation.lang_codes import ISO_TO_FLORES, ISO_TO_NAME, to_flores
+from app.modules.translation import storage
 from app.modules.translation.logic import (
     DEFAULT_DELIVERY_MODE,
     DEFAULT_SERVER_LANGUAGE,
     _resolve_member_language,
     _translate_and_deliver,
 )
+from core import translator
+from core.lang_codes import ISO_TO_FLORES, ISO_TO_NAME, to_flores
+
+
+async def _report_language_change(interaction: discord.Interaction, message: str) -> None:
+    """This guild's own audit log, not the bot-wide deploy channel -- a thin
+    wrapper so every call site below just passes `interaction` like it always
+    has, instead of pulling `.guild_id` out at all 18 call sites by hand."""
+    await report_to_guild_log(interaction, interaction.guild_id, message)
 
 
 async def _admin_command_error(
@@ -23,7 +31,7 @@ async def _admin_command_error(
         )
         command_name = interaction.command.name if interaction.command else "?"
         await _report_language_change(
-            interaction.client,
+            interaction,
             f"⛔ {interaction.user.mention} tried to use `/{command_name}` without permission",
         )
         return
@@ -47,7 +55,7 @@ async def setlanguage(interaction: discord.Interaction, code: str):
             f"`{code}` isn't a supported language code.", ephemeral=True
         )
         await _report_language_change(
-            interaction.client,
+            interaction,
             f"⚠️ {interaction.user.mention} tried `{code}` for themselves (not supported)",
         )
         return
@@ -57,7 +65,7 @@ async def setlanguage(interaction: discord.Interaction, code: str):
         ephemeral=True,
     )
     await _report_language_change(
-        interaction.client, f"🌐 {interaction.user.mention} set their language to `{code.lower()}`"
+        interaction, f"🌐 {interaction.user.mention} set their language to `{code.lower()}`"
     )
 
 
@@ -72,7 +80,7 @@ async def clearlanguage(interaction: discord.Interaction):
     storage.clear_user_language(interaction.guild_id, interaction.user.id)
     await interaction.response.send_message("Your language preference was removed.", ephemeral=True)
     await _report_language_change(
-        interaction.client, f"🚫 {interaction.user.mention} cleared their language"
+        interaction, f"🚫 {interaction.user.mention} cleared their language"
     )
 
 
@@ -89,7 +97,7 @@ async def setuserlanguage(interaction: discord.Interaction, user: discord.Member
             f"`{code}` isn't a supported language code.", ephemeral=True
         )
         await _report_language_change(
-            interaction.client,
+            interaction,
             f"⚠️ {interaction.user.mention} tried `{code}` for {user.mention} (not supported)",
         )
         return
@@ -98,7 +106,7 @@ async def setuserlanguage(interaction: discord.Interaction, user: discord.Member
         f"Language for {user.mention} set to `{code.lower()}`.", ephemeral=True
     )
     await _report_language_change(
-        interaction.client,
+        interaction,
         f"🌐 {interaction.user.mention} set {user.mention}'s language to `{code.lower()}`",
     )
 
@@ -119,7 +127,7 @@ async def clearuserlanguage(interaction: discord.Interaction, user: discord.Memb
         f"Language for {user.mention} was removed.", ephemeral=True
     )
     await _report_language_change(
-        interaction.client, f"🚫 {interaction.user.mention} cleared {user.mention}'s language"
+        interaction, f"🚫 {interaction.user.mention} cleared {user.mention}'s language"
     )
 
 
@@ -139,7 +147,7 @@ async def setrolelanguage(interaction: discord.Interaction, role: discord.Role, 
             f"`{code}` isn't a supported language code.", ephemeral=True
         )
         await _report_language_change(
-            interaction.client,
+            interaction,
             f"⚠️ {interaction.user.mention} tried `{code}` for {role.mention} (not supported)",
         )
         return
@@ -150,7 +158,7 @@ async def setrolelanguage(interaction: discord.Interaction, role: discord.Role, 
         ephemeral=True,
     )
     await _report_language_change(
-        interaction.client,
+        interaction,
         f"🌐 {interaction.user.mention} mapped {role.mention} to `{code.lower()}`",
     )
 
@@ -171,7 +179,7 @@ async def clearrolelanguage(interaction: discord.Interaction, role: discord.Role
         f"Language mapping for {role.mention} was removed.", ephemeral=True
     )
     await _report_language_change(
-        interaction.client, f"🚫 {interaction.user.mention} cleared {role.mention}'s language"
+        interaction, f"🚫 {interaction.user.mention} cleared {role.mention}'s language"
     )
 
 
@@ -197,7 +205,7 @@ async def setserverlanguage(interaction: discord.Interaction, code: str):
             f"`{code}` isn't a supported language code.", ephemeral=True
         )
         await _report_language_change(
-            interaction.client,
+            interaction,
             f"⚠️ {interaction.user.mention} tried `{code}` for the server language (not supported)",
         )
         return
@@ -206,7 +214,7 @@ async def setserverlanguage(interaction: discord.Interaction, code: str):
         f"Server fallback language set to `{code.lower()}`.", ephemeral=True
     )
     await _report_language_change(
-        interaction.client,
+        interaction,
         f"🌐 {interaction.user.mention} set the server language to `{code.lower()}`",
     )
 
@@ -233,7 +241,7 @@ async def clearserverlanguage(interaction: discord.Interaction):
         ephemeral=True,
     )
     await _report_language_change(
-        interaction.client, f"🚫 {interaction.user.mention} cleared the server language"
+        interaction, f"🚫 {interaction.user.mention} cleared the server language"
     )
 
 
@@ -271,7 +279,7 @@ async def setbehavior(interaction: discord.Interaction, mode: app_commands.Choic
         f"Translation delivery set to **{mode.name}**.", ephemeral=True
     )
     await _report_language_change(
-        interaction.client,
+        interaction,
         f"🌐 {interaction.user.mention} set translation delivery to `{mode.value}`",
     )
 
@@ -298,7 +306,7 @@ async def clearbehavior(interaction: discord.Interaction):
         ephemeral=True,
     )
     await _report_language_change(
-        interaction.client, f"🚫 {interaction.user.mention} cleared the translation delivery mode"
+        interaction, f"🚫 {interaction.user.mention} cleared the translation delivery mode"
     )
 
 
@@ -342,7 +350,7 @@ async def channeltranslation(
         ephemeral=True,
     )
     await _report_language_change(
-        interaction.client,
+        interaction,
         f"🌐 {interaction.user.mention} {'disabled' if excluded else 'enabled'} "
         f"translation in {target.mention}",
     )

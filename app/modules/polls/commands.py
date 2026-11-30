@@ -1,7 +1,7 @@
 import discord
 from discord import app_commands
 
-from app.discord_utils import report_to_log_channel
+from app.discord_utils import report_to_guild_log
 from app.logger import logger
 from app.modules.checks import ModuleDisabledError, require_enabled
 from app.modules.polls.logic import (
@@ -64,8 +64,10 @@ async def createpoll(
     poll = build_poll(question, parsed_options, duration_hours)
     await interaction.response.send_message(poll=poll)
 
-    await report_to_log_channel(
-        interaction.client, f"📊 <@{interaction.user.id}> created the poll **{question}**"
+    await report_to_guild_log(
+        interaction.client,
+        interaction.guild_id,
+        f"📊 <@{interaction.user.id}> created the poll **{question}**",
     )
     logger.info(
         "poll %r created by %s in guild %s, %s options, %sh duration",
@@ -100,8 +102,9 @@ async def end_poll(interaction: discord.Interaction, message: discord.Message):
         )
         return
 
-    await report_to_log_channel(
+    await report_to_guild_log(
         interaction.client,
+        interaction.guild_id,
         f"🔒 <@{interaction.user.id}> ended the poll **{message.poll.question}**",
     )
     await interaction.response.send_message("Poll ended.", ephemeral=True)
